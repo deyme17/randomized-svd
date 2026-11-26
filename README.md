@@ -30,6 +30,5 @@ uv run python -c "from huggingface_hub import interpreter_login; interpreter_log
 src/                   Core kernels implementation
 tests/                 Unit tests (pytest)
 scripts/               Entry-point scripts (download weights, run benchmarks)
-notebooks/             Exploratory analysis
-data/                  Downloaded/cached weight matrices (gitignored)
+weights/               Downloaded/cached weight matrices (gitignored)
 ```
