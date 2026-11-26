@@ -1,1 +1,1 @@
-from .householder_qr import householder_qr
+from .memory import ensure_contiguous

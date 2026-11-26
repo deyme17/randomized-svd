@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from src.utils.householder_qr import householder_qr
+from src.qr import householder_qr
 from helpers import assert_orthonormal_columns
 
 TALL_SHAPES = [(8, 8), (20, 5), (100, 10), (500, 20), (64, 1)]

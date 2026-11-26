@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from src.utils.memory import ensure_contiguous
+from src.utils import ensure_contiguous
 
 
 def _mat(order, shape=(6, 4), dtype=np.float64):
