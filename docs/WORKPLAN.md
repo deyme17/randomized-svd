@@ -30,8 +30,8 @@ BaseSVD (ABC)
 - [✓] Recover `U = Q @ U_hat`, truncate `U`, `S`, `V_T` to `rank`.
 
 ### 2.4 Householder QR kernel
-- [ ] Implement `householder_qr(A)` returning reduced `Q, R`.
-- [ ] JIT with Numba (`@njit`), validate against `numpy.linalg.qr` on random matrices.
+- [✓] Implement `householder_qr(A)` returning reduced `Q, R`.
+- [✓] JIT with Numba (`@njit`), validate against `numpy.linalg.qr` on random matrices.
 
 ### 2.5 Memory / stride handling
 - [ ] `ensure_contiguous(A, order="C"|"F")` helper.
