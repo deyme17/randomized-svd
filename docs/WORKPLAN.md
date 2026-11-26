@@ -22,12 +22,12 @@ BaseSVD (ABC)
 - [✓] Confirm output shapes: `U (m,k)`, `S (k,)`, `V_T (k,n)`.
 
 ### 2.3 `RandomizedSVD`
-- [ ] Random sketch: `Omega ~ N(0,1)`, shape `(n, rank + oversampling)`.
-- [ ] `Y = X @ Omega`, orthogonalize via Householder QR → `Q`.
-- [ ] Power iterations (`n_power_iterations`, default 1–2): re-project through `X.T` and `X`, re-orthogonalize each pass, to sharpen the subspace for matrices with slowly decaying singular values.
-- [ ] Project: `B = Q.T @ X` (small matrix, shape `(rank+oversampling, n)`).
-- [ ] Small dense SVD on `B` (composed dependency, defaults to `np.linalg.svd`, swappable for testing).
-- [ ] Recover `U = Q @ U_hat`, truncate `U`, `S`, `V_T` to `rank`.
+- [✓] Random sketch: `Omega ~ N(0,1)`, shape `(n, rank + oversampling)`.
+- [✓] `Y = X @ Omega`, orthogonalize via Householder QR → `Q`.
+- [✓] Power iterations (`n_power_iterations`, default 1–2): re-project through `X.T` and `X`, re-orthogonalize each pass, to sharpen the subspace for matrices with slowly decaying singular values.
+- [✓] Project: `B = Q.T @ X` (small matrix, shape `(rank+oversampling, n)`).
+- [✓] Small dense SVD on `B` (composed dependency, defaults to `np.linalg.svd`, swappable for testing).
+- [✓] Recover `U = Q @ U_hat`, truncate `U`, `S`, `V_T` to `rank`.
 
 ### 2.4 Householder QR kernel
 - [ ] Implement `householder_qr(A)` returning reduced `Q, R`.
