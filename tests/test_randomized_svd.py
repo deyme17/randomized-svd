@@ -1,8 +1,7 @@
 import numpy as np
 import pytest
 
-from src.deterministic_svd import DeterministicSVD
-from src.randomized_svd import RandomizedSVD
+from src.svd import RandomizedSVD, DeterministicSVD
 from helpers import (
     assert_orthonormal_columns,
     make_decaying,

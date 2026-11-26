@@ -1,9 +1,8 @@
 import numpy as np
 import pytest
 
-from src.base_svd import BaseSVD, ModelNotFittedException
-from src.deterministic_svd import DeterministicSVD
-from src.randomized_svd import RandomizedSVD
+from src.svd.base_svd import BaseSVD, ModelNotFittedException
+from src.svd import RandomizedSVD, DeterministicSVD
 from helpers import make_low_rank
 
 FACTORIES = {
