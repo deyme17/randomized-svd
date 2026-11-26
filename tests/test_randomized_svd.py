@@ -74,17 +74,18 @@ def test_power_iterations_improve_accuracy_on_slow_decay():
             for s in range(8)
         ])
 
-    e0, e1, e3 = mean_err(0), mean_err(1), mean_err(3)
-    assert e1 <= e0 + 1e-12
-    assert e3 <= e1 + 1e-12
-    assert e3 < e0  # strict improvement overall
+    e0, e1, e2, e3 = (mean_err(q) for q in range(4))
+    margin = 1e-4
+    assert e1 < e0 - margin
+    assert e2 < e1 - margin
+    assert e3 < e2 - margin
 
 
 def test_with_power_iterations_close_to_optimal():
     X, _ = make_decaying(200, 120, decay=0.5)
     k = 10
     err = RandomizedSVD(rank=k, oversampling=10, n_power_iterations=3, seed=0).fit(X).reconstruction_error()
-    assert err <= 1.1 * optimal_relative_error(X, k)
+    assert err <= 1.01 * optimal_relative_error(X, k)
 
 
 def test_larger_oversampling_does_not_hurt_on_average():
@@ -124,7 +125,7 @@ def test_seed_none_works():
 
 # composed small-SVD solver
 
-def test_custom_small_solver_is_called_once_with_sketch_sized_matrix():
+def test_custom_svd_solver_is_called_once_with_sketch_sized_matrix():
     calls = []
 
     def solver(b):
@@ -138,7 +139,7 @@ def test_custom_small_solver_is_called_once_with_sketch_sized_matrix():
     assert model.reconstruction_error() < 1e-10
 
 
-def test_custom_small_solver_output_is_used():
+def test_custom_svd_solver_output_is_used():
     """A solver returning scaled singular values must propagate into the fitted S."""
     def doubled(b):
         U, S, Vt = np.linalg.svd(b, full_matrices=False)
@@ -208,3 +209,41 @@ def test_fortran_and_c_order_give_same_result():
     f = RandomizedSVD(rank=8, seed=5).fit(np.asfortranarray(X))
     np.testing.assert_allclose(c.S, f.S, rtol=1e-8)
     np.testing.assert_allclose(c.reconstruct(), f.reconstruct(), atol=1e-8)
+
+
+# composed QR solver
+
+def _counting_qr(calls):
+    def solver(A):
+        calls.append(A.shape)
+        return np.linalg.qr(A, mode="reduced")
+    return solver
+
+
+@pytest.mark.parametrize("q", [0, 1, 3])
+def test_custom_qr_solver_call_count_and_shapes(q):
+    """1 QR for the initial sketch + 2 per power iteration: (n, l) for X.T @ Q, then (m, l) for X @ Q_Z."""
+    m, n, k, p = 80, 50, 6, 4
+    l = k + p
+    calls = []
+    RandomizedSVD(rank=k, oversampling=p, n_power_iterations=q, seed=0, qr_solver=_counting_qr(calls)).fit(
+        make_low_rank(m, n, k)
+    )
+    assert calls == [(m, l)] + [(n, l), (m, l)] * q
+
+
+def test_custom_qr_solver_output_is_used():
+    """Plugging in numpy's QR instead of SciPy's must give an equally accurate approximation."""
+    X = make_low_rank(70, 50, 6)
+    model = RandomizedSVD(rank=6, oversampling=4, n_power_iterations=1, seed=0,
+                          qr_solver=lambda A: np.linalg.qr(A, mode="reduced")).fit(X)
+    assert model.reconstruction_error() < 1e-10
+    assert_orthonormal_columns(model.U)
+
+
+def test_default_and_custom_qr_agree_on_same_seed():
+    X, _ = make_decaying(90, 60, decay=0.5)
+    kw = dict(rank=8, oversampling=6, n_power_iterations=2, seed=3)
+    a = RandomizedSVD(**kw).fit(X)
+    b = RandomizedSVD(**kw, qr_solver=lambda A: np.linalg.qr(A, mode="reduced")).fit(X)
+    np.testing.assert_allclose(a.S, b.S, rtol=1e-8)
