@@ -34,7 +34,7 @@ BaseSVD (ABC)
 - [✓] JIT with Numba (`@njit`), validate against `numpy.linalg.qr` on random matrices.
 
 ### 2.5 Memory / stride handling
-- [ ] `ensure_contiguous(A, order="C"|"F")` helper.
+- [✓] `ensure_contiguous(A, order="C"|"F")` helper.
 - [ ] Confirm `X @ Omega` and QR inputs use the contiguity that minimizes cache misses (benchmark C vs F before finalizing default).
 
 ### 2.6 Practical application
