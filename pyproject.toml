@@ -1,7 +1,7 @@
 [project]
-name = "randomized-svd-project"
+name = "rsvd"
 version = "0.1.0"
-description = "Add your description here"
+description = "Randomized SVD for efficient low-rank matrix approximation."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
