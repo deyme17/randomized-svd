@@ -19,7 +19,9 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = []
+dev = [
+    "pytest>=9.2.0",
+]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu126" }
