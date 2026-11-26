@@ -17,7 +17,7 @@ class RandomizedSVD(BaseSVD):
         oversampling: int = 0, 
         n_power_iterations: int = 0, 
         small_svd: SVDSolver | None = None,
-        seed: int = 42
+        seed: int | None = 42
     ):
         """
         Compute a low-rank approximation using randomized SVD.
@@ -61,7 +61,7 @@ class RandomizedSVD(BaseSVD):
         Y = X @ Omega
         Q, _ = qr(Y, mode="economic")
 
-        if self.n_power_iterations > 0:
+        for _ in range(self.n_power_iterations):
             Q_Z, _ = qr(X.T @ Q, mode="economic")
             Q, _ = qr(X @ Q_Z, mode="economic")
 
