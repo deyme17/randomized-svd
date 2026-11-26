@@ -7,6 +7,10 @@ SVDSolver = Callable[
     [np.ndarray], 
     tuple[np.ndarray, np.ndarray, np.ndarray]
 ]
+QRSolver = Callable[
+    [np.ndarray],
+    tuple[np.ndarray, np.ndarray]
+]
 
 
 class RandomizedSVD(BaseSVD):
@@ -16,7 +20,8 @@ class RandomizedSVD(BaseSVD):
         rank: int, 
         oversampling: int = 0, 
         n_power_iterations: int = 0, 
-        small_svd: SVDSolver | None = None,
+        svd_solver: SVDSolver | None = None,
+        qr_solver: QRSolver | None = None,
         seed: int | None = 42
     ):
         """
@@ -25,7 +30,8 @@ class RandomizedSVD(BaseSVD):
             rank: Target approximation rank.
             oversampling: Number of additional random vectors.
             n_power_iterations: Number of power iterations for improved accuracy.
-            small_svd: SVD solver for the reduced matrix.
+            svd_solver: SVD solver for the reduced matrix.
+            qr_solver: QR solver for the orthogonal matrix Q.
             seed: Random seed for reproducibility.
         """
         super().__init__()
@@ -39,8 +45,12 @@ class RandomizedSVD(BaseSVD):
         self.rank = rank
         self.oversampling = oversampling
         self.n_power_iterations = n_power_iterations
-        self.small_svd = small_svd or (
-            lambda A: svd(A, full_matrices=False, lapack_driver="gesdd")
+
+        self.svd = svd_solver or (
+            lambda X: svd(X, full_matrices=False, lapack_driver="gesdd")
+        )
+        self.qr = qr_solver or (
+            lambda X: qr(X, mode="economic")
         )
         self.seed = seed
 
@@ -59,14 +69,14 @@ class RandomizedSVD(BaseSVD):
         Omega = rng.normal(loc=0, scale=1, size=(n, l))
 
         Y = X @ Omega
-        Q, _ = qr(Y, mode="economic")
+        Q, _ = self.qr(Y)
 
         for _ in range(self.n_power_iterations):
-            Q_Z, _ = qr(X.T @ Q, mode="economic")
-            Q, _ = qr(X @ Q_Z, mode="economic")
+            Q_Z, _ = self.qr(X.T @ Q)
+            Q, _ = self.qr(X @ Q_Z)
 
         B = Q.T @ X
-        U_small, S, Vh = self.small_svd(B)
+        U_small, S, Vh = self.svd(B)
         U = Q @ U_small
 
         self._X=X

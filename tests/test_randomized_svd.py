@@ -134,7 +134,7 @@ def test_custom_small_solver_is_called_once_with_sketch_sized_matrix():
 
     m, n, k, p = 80, 50, 6, 4
     X = make_low_rank(m, n, k)
-    model = RandomizedSVD(rank=k, oversampling=p, n_power_iterations=2, seed=0, small_svd=solver).fit(X)
+    model = RandomizedSVD(rank=k, oversampling=p, n_power_iterations=2, seed=0, svd_solver=solver).fit(X)
     assert calls == [(k + p, n)]  # B = Q.T @ X has shape (rank + oversampling, n)
     assert model.reconstruction_error() < 1e-10
 
@@ -147,7 +147,7 @@ def test_custom_small_solver_output_is_used():
 
     X = make_low_rank(60, 40, 5)
     base = RandomizedSVD(rank=5, seed=0).fit(X)
-    scaled = RandomizedSVD(rank=5, seed=0, small_svd=doubled).fit(X)
+    scaled = RandomizedSVD(rank=5, seed=0, svd_solver=doubled).fit(X)
     np.testing.assert_allclose(scaled.S, 2 * base.S, rtol=1e-10)
 
 
@@ -162,7 +162,7 @@ def test_sketch_size_clipped_to_matrix_dimensions():
         return np.linalg.svd(b, full_matrices=False)
 
     X = np.random.default_rng(0).standard_normal((30, 20))
-    model = RandomizedSVD(rank=15, oversampling=50, seed=0, small_svd=solver).fit(X)
+    model = RandomizedSVD(rank=15, oversampling=50, seed=0, svd_solver=solver).fit(X)
     assert calls[0][0] <= 20
     assert model.U.shape == (30, 15) and model.V_T.shape == (15, 20)
 
