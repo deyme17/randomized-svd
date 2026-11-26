@@ -18,8 +18,8 @@ BaseSVD (ABC)
 - [✓] Ensure `fit()` sets `self._X`, `self.rank`, `self.U`, `self.S`, `self.V_T` in every subclass.
 
 ### 2.2 `DeterministicSVD`
-- [ ] Implement `fit()` via `scipy.linalg.svd` (LAPACK Golub-Kahan bidiagonalization), truncated to `rank`.
-- [ ] Confirm output shapes: `U (m,k)`, `S (k,)`, `V_T (k,n)`.
+- [✓] Implement `fit()` via `scipy.linalg.svd` (LAPACK Golub-Kahan bidiagonalization), truncated to `rank`.
+- [✓] Confirm output shapes: `U (m,k)`, `S (k,)`, `V_T (k,n)`.
 
 ### 2.3 `RandomizedSVD`
 - [ ] Random sketch: `Omega ~ N(0,1)`, shape `(n, rank + oversampling)`.
