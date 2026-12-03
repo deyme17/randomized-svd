@@ -19,7 +19,7 @@ import numpy as np
 from numba import njit
 
 
-@njit(cache=True)
+@njit(cache=True, fastmath=True)
 def _householder_qr_kernel(A: np.ndarray, Q: np.ndarray) -> None:
     """
     Compute the QR decomposition using Householder reflections in-place.
