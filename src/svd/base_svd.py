@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 import numpy as np
+from src.utils.blas import Matmul, np_matmul
 
 
 class ModelNotFittedException(Exception):
@@ -10,7 +11,8 @@ class ModelNotFittedException(Exception):
 
 class BaseSVD(ABC):
     """Base abstract class for SVD implementations."""
-    def __init__(self):
+    def __init__(self, matmul: Matmul | None = None):
+        self.matmul = matmul or np_matmul
         self._X: np.ndarray | None = None
         self.rank: int | None = None
         self.U: np.ndarray | None = None
@@ -26,7 +28,7 @@ class BaseSVD(ABC):
         """Reconstruct the origin matrix X using fitted U, S, V_T."""
         if any(x is None for x in (self.U, self.S, self.V_T)):
             raise ModelNotFittedException("Call `fit()` before `reconstruct()`.")
-        return (self.U * self.S) @ self.V_T
+        return self.matmul(self.U * self.S, self.V_T)
 
     def reconstruction_error(self) -> float:
         """Relative Frobenius-norm error ||X - reconstruct()||_F / ||X||_F."""
