@@ -3,11 +3,12 @@ import pytest
 
 from src.svd.base_svd import BaseSVD, ModelNotFittedException
 from src.svd import RandomizedSVD, DeterministicSVD
+from src.utils import np_matmul, gemm
 from helpers import make_low_rank
 
 FACTORIES = {
-    "deterministic": lambda rank: DeterministicSVD(rank=rank),
-    "randomized": lambda rank: RandomizedSVD(rank=rank, seed=0),
+    "deterministic": lambda rank, matmul=None: DeterministicSVD(rank=rank, matmul=matmul),
+    "randomized": lambda rank, matmul=None: RandomizedSVD(rank=rank, seed=0, matmul=matmul),
 }
 
 
@@ -75,4 +76,16 @@ def test_refit_on_new_matrix_replaces_state(make_model):
     X2 = make_low_rank(25, 35, 4, seed=2)
     model.fit(X2)
     assert model.U.shape == (25, 4) and model.V_T.shape == (4, 35)
+    assert model.reconstruction_error() < 1e-10
+
+
+def test_composed_np_matmul(make_model):
+    model = make_model(4, np_matmul)
+    model.fit(make_low_rank(30, 20, 4, seed=1))
+    assert model.reconstruction_error() < 1e-10
+
+
+def test_composed_gemm(make_model):
+    model = make_model(4, matmul=gemm)
+    model.fit(make_low_rank(30, 20, 4, seed=1))
     assert model.reconstruction_error() < 1e-10

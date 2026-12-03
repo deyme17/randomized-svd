@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from src.svd import RandomizedSVD, DeterministicSVD
+from src.utils import np_matmul, gemm
 from helpers import (
     assert_orthonormal_columns,
     make_decaying,
@@ -247,3 +248,117 @@ def test_default_and_custom_qr_agree_on_same_seed():
     a = RandomizedSVD(**kw).fit(X)
     b = RandomizedSVD(**kw, qr_solver=lambda A: np.linalg.qr(A, mode="reduced")).fit(X)
     np.testing.assert_allclose(a.S, b.S, rtol=1e-8)
+
+
+# composed matmul
+
+@pytest.mark.parametrize("matmul", [np_matmul, gemm], ids=["numpy", "blas"])
+def test_custom_matmul_solver_gives_accurate_result(matmul):
+    X = make_low_rank(80, 50, 6)
+    model = RandomizedSVD(
+        rank=6,
+        oversampling=4,
+        n_power_iterations=2,
+        seed=0,
+        matmul=matmul,
+    ).fit(X)
+
+    assert model.reconstruction_error() < 1e-10
+    assert_orthonormal_columns(model.U)
+    assert_orthonormal_columns(model.V_T.T)
+
+
+@pytest.mark.parametrize("matmul", [np_matmul, gemm], ids=["numpy", "blas"])
+def test_matmul_transpose_flag(matmul):
+    A = np.random.default_rng(0).standard_normal((30, 20))
+    B = np.random.default_rng(1).standard_normal((30, 10))
+
+    actual = matmul(A, B, trans_a=True)
+    expected = A.T @ B
+
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("matmul", [np_matmul, gemm], ids=["numpy", "blas"])
+def test_matmul_without_transpose_flag(matmul):
+    A = np.random.default_rng(0).standard_normal((30, 20))
+    B = np.random.default_rng(1).standard_normal((20, 10))
+
+    actual = matmul(A, B)
+    expected = A @ B
+
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+
+
+
+def test_custom_matmul_call_count_and_shapes():
+    calls = []
+
+    def solver(a, b, trans_a=False):
+        calls.append((a.shape, b.shape, trans_a))
+        return np_matmul(a, b, trans_a)
+
+    m, n, k, p, q = 80, 50, 6, 4, 2
+    l = k + p
+
+    X = make_low_rank(m, n, k)
+
+    RandomizedSVD(
+        rank=k,
+        oversampling=p,
+        n_power_iterations=q,
+        seed=0,
+        matmul=solver,
+    ).fit(X)
+
+    expected = [
+        ((m, n), (n, l), False),
+        *[
+            ((m, n), (m, l), True),
+            ((m, n), (n, l), False),
+        ] * q,
+        ((m, l), (m, n), True),
+        ((m, l), (l, l), False),
+    ]
+
+    assert calls == expected
+
+
+def test_default_and_custom_matmul_agree():
+    X, _ = make_decaying(100, 60, decay=0.5)
+
+    kw = dict(
+        rank=10,
+        oversampling=8,
+        n_power_iterations=2,
+        seed=42,
+    )
+
+    default = RandomizedSVD(**kw).fit(X)
+    numpy = RandomizedSVD(**kw, matmul=np_matmul).fit(X)
+    blas = RandomizedSVD(**kw, matmul=gemm).fit(X)
+
+    np.testing.assert_allclose(default.S, numpy.S, rtol=1e-10)
+    np.testing.assert_allclose(default.S, blas.S, rtol=1e-10)
+
+    np.testing.assert_allclose(default.reconstruct(), numpy.reconstruct(), atol=1e-10)
+    np.testing.assert_allclose(default.reconstruct(), blas.reconstruct(), atol=1e-10)
+
+
+def test_matmul_solver_is_called_once_per_matrix_product():
+    calls = []
+
+    def solver(a, b, trans_a=False):
+        calls.append(1)
+        return np_matmul(a, b, trans_a)
+
+    q = 3
+    RandomizedSVD(
+        rank=8,
+        oversampling=4,
+        n_power_iterations=q,
+        seed=0,
+        matmul=solver,
+    ).fit(np.random.default_rng(0).standard_normal((60, 40)))
+
+    assert len(calls) == 3 + 2 * q

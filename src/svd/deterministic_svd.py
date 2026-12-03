@@ -7,10 +7,7 @@ from src.utils.blas import Matmul
 class DeterministicSVD(BaseSVD):
     """Deterministic SVD implementation (scipy.linalg.svd)."""
     def __init__(self, rank: int, matmul: Matmul | None = None):
-        super().__init__(matmul)
-        if rank <= 0:
-            raise ValueError(f"rank must be positive, got {rank}.")
-        self.rank = rank
+        super().__init__(rank, matmul)
 
     def fit(self, X: np.ndarray) -> 'DeterministicSVD':
         X = np.asarray(X)

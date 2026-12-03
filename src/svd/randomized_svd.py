@@ -37,15 +37,12 @@ class RandomizedSVD(BaseSVD):
             matmul: callable matrix multiplication protocol.
             seed: Random seed for reproducibility.
         """
-        super().__init__(matmul)
-        if rank <= 0:
-            raise ValueError(f"rank must be positive, got {rank}.")
+        super().__init__(rank, matmul)
         if oversampling < 0:
             raise ValueError(f"oversampling must be non-negative, got {oversampling}.")
         if n_power_iterations < 0:
             raise ValueError(f"n_power_iterations must be non-negative, got {n_power_iterations}.")
         
-        self.rank = rank
         self.oversampling = oversampling
         self.n_power_iterations = n_power_iterations
 

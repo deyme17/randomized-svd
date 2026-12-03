@@ -8,13 +8,14 @@ class ModelNotFittedException(Exception):
     pass
 
 
-
 class BaseSVD(ABC):
     """Base abstract class for SVD implementations."""
-    def __init__(self, matmul: Matmul | None = None):
+    def __init__(self, rank: int, matmul: Matmul | None = None):
+        if rank <= 0:
+            raise ValueError(f"rank must be positive, got {rank}.")
+        self.rank: int = rank
         self.matmul = matmul or np_matmul
         self._X: np.ndarray | None = None
-        self.rank: int | None = None
         self.U: np.ndarray | None = None
         self.S: np.ndarray | None = None
         self.V_T: np.ndarray | None = None
