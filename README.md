@@ -31,4 +31,5 @@ src/                   Core kernels implementation
 tests/                 Unit tests (pytest)
 scripts/               Entry-point scripts (download weights, run benchmarks)
 weights/               Downloaded/cached weight matrices (gitignored)
+results/               Benchmark results
 ```
