@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 import numpy as np
 from scipy.linalg import qr
 
-from src.qr.householder_qr import _householder_qr_kernel, householder_qr
+from src.qr.householder_qr import householder_qr
 from src.utils.blas import gemm
 from src.utils.memory import ensure_contiguous
 
@@ -169,14 +169,15 @@ def bench_qr(
     repeats: int,
 ) -> None:
     """Benchmark QR implementations across C- and F-contiguous layouts."""
-    m, sketch_size = sketch.shape
-    k = min(m, sketch_size)
+    sketch_size = sketch.shape[1]
 
     print(f"  {'':<30}{'C':>10}{'F':>10}")
 
     candidates: list[tuple[str, str, Callable[[np.ndarray], Any]]] = [
-        ("scipy.linalg.qr", "scipy.linalg.qr", lambda a: qr(a, mode="economic")),
-        ("householder_qr", "householder_qr", householder_qr),
+        ("scipy.linalg.qr", "scipy", lambda a: qr(a, mode="economic")),
+        ("numpy.linalg.qr", "numpy", np.linalg.qr),
+        ("householder_qr (nb=32)", "householder_nb32", lambda a: householder_qr(a, nb=32)),
+        ("householder_qr (nb=64)", "householder_nb64", lambda a: householder_qr(a, nb=64)),
     ]
 
     for label, impl, fn in candidates:
@@ -197,29 +198,6 @@ def bench_qr(
             label=label,
             times=times,
         )
-
-    # raw numba kernel expects float64
-    sketch_f64 = sketch.astype(np.float64)
-
-    def run_kernel(order: str) -> Any:
-        a = np.array(sketch_f64, order=order)
-        out = np.zeros((m, k), order=order)
-        return _householder_qr_kernel(a, out)
-
-    kernel_times = {
-        order: measure_ms(lambda order=order: run_kernel(order), repeats)
-        for order in "CF"
-    }
-    record_times(
-        rows,
-        section="qr",
-        shape=shape,
-        sketch_size=sketch_size,
-        op="qr",
-        impl="kernel",
-        label="_householder_qr_kernel",
-        times=kernel_times,
-    )
 
 
 def parse_shapes(raw_shapes: list[str]) -> list[tuple[int, int]]:
