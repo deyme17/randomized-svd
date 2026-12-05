@@ -1,5 +1,5 @@
 #####################################################################################  
-# HOUSEHOLDER QR KERNEL (Numba)                                                     #
+# HOUSEHOLDER QR KERNEL (Numba, blocked)                                            #
 #                                                                                   #
 # WHAT                                                                              #
 #   Reduced QR factorization A = Q @ R computed with Householder reflections and    #
@@ -7,95 +7,103 @@
 #   Q is (m, k) with orthonormal columns, R is (k, n) upper-triangular.             #
 #                                                                                   #
 # DESIGN NOTES                                                                      #
-#   - The input is copied into a private Fortran-ordered buffer, so the inner       #
-#     loops walk down columns with stride 1 (cache-friendly; task 2).               #
+#   - Panels of nb columns are factorized by Numba kernels (BLAS-2).                #
+#   - Each panel is accumulated using compact WY representation:                    #
+#       H_0 ... H_{b-1} = I - V @ T @ V.T                                           #
+#   - Block reflectors are applied to the trailing matrix using matrix products.    #
+#   - All work buffers are Fortran-ordered, keeping columns contiguous.             #
+#   - float32 input preserves float32; all other input is computed in float64.      #
 #   - The caller's array is never modified.                                         #
-#   - Argument validation lives in the Python wrapper; the @njit kernel only        #
-#     receives float64 F-ordered arrays.                                            #
+#   - Input must contain real, finite values.                                       #
 #                                                                                   #
 #####################################################################################
 
 import numpy as np
 from numba import njit
 
+FASTMATH = {"reassoc", "contract"}
 
-@njit(cache=True, fastmath=True)
-def _householder_qr_kernel(A: np.ndarray, Q: np.ndarray) -> None:
-    """
-    Compute the QR decomposition using Householder reflections in-place.
-    Stores the upper trapezoidal R factor in A and constructs the reduced
-    orthogonal Q matrix. Householder vectors are stored temporarily.
-    """
-    m, n = A.shape
-    k = min(m, n)
-    V = np.zeros((m, k)) # reflectors v_j in column j, rows j..m-1
 
-    ### find housholder vectors ###
-    for j in range(k):
+@njit(cache=True, fastmath=FASTMATH)
+def _dot(a: np.ndarray, b: np.ndarray) -> float:
+    s = a.dtype.type(0)
+    for i in range(a.size):
+        s += a[i] * b[i]
+    return s
+
+
+@njit(cache=True, fastmath=FASTMATH)
+def _reflect(v: np.ndarray, y: np.ndarray) -> None:
+    """y <- (I - 2 v v^T) y"""
+    d = 2.0 * _dot(v, y)
+    for i in range(y.size):
+        y[i] -= d * v[i]
+
+
+@njit(cache=True, fastmath=FASTMATH)
+def _panel_kernel(P: np.ndarray, V: np.ndarray, T: np.ndarray) -> None:
+    """Factorize panel P inplace; fill reflectors V and triangular T (V, T zeroed)."""
+    b = P.shape[1]
+
+    for j in range(b):
+        x = P[j:, j]
+        v = V[j:, j]
 
         # calculate current column norm
-        ss = 0.0
-        for i in range(j, m):
-            ss += A[i, j] * A[i, j]
-        norm_x = np.sqrt(ss)
-
-        if norm_x == 0.0: # zero column: H_j = I
+        scale = 0.0
+        for i in range(x.size):
+            scale = max(scale, abs(x[i]))
+        if scale == 0.0:
             continue
-        
+        for i in range(x.size):
+            v[i] = x[i] / scale
+        norm_x = np.sqrt(_dot(v, v))
+
         # select alpha sign that avoids catastrophic cancellation
-        alpha = -norm_x if A[j, j] >= 0.0 else norm_x
+        alpha = -norm_x if v[0] >= 0 else norm_x
 
         # build housholder vector
-        for i in range(j, m):
-            V[i, j] = A[i, j]
-        V[j, j] -= alpha # v = x - alpha * e1
+        v[0] -= alpha # v = x - alpha * e1
+        # calculate v norm and normalize
+        norm_v = np.sqrt(_dot(v, v))
+        for i in range(v.size):
+            v[i] /= norm_v
 
-        # calculate V norm and normalize
-        ss = 0.0
-        for i in range(j, m):
-            ss += V[i, j] * V[i, j]
-        norm_v = np.sqrt(ss)
+        # reflect panel (p <- (I - 2 v v^T) p)
+        for c in range(j + 1, b):
+            _reflect(v, P[j:, c])
 
-        if norm_v == 0.0:
-            continue
+        # write the result
+        x[0] = alpha * scale
+        for i in range(1, x.size):
+            x[i] = 0.0
 
-        for i in range(j, m):
-            V[i, j] /= norm_v
-
-        # apply H_j to the trailing columns (A - 2*v_j(v_j^TA))
-        for c in range(j, n):
-            d = 0.0
-            for i in range(j, m):
-                d += V[i, j] * A[i, c]
-            d *= 2.0
-            for i in range(j, m):
-                A[i, c] -= d * V[i, j]
-        
-        # clear rounding noise below the diagonal
-        for i in range(j + 1, m):
-            A[i, j] = 0.0
-
-    ### build Q matrix ###
-    for c in range(k):
-        Q[c, c] = 1.0
-
-    # apply reflectors (Q = H_0 ... H_{k-1} [I_k; 0])
-    for j in range(k - 1, -1, -1):
-        # apply H_j to the trailing columns (Q - 2*v_j(v_j^TQ))
-        for c in range(j, k): # columns < j are untouched by H_j
-            d = 0.0
-            for i in range(j, m):
-                d += V[i, j] * Q[i, c]
-            d *= 2.0
-            for i in range(j, m):
-                Q[i, c] -= d * V[i, j]
+        # new column of T: T[:j, j] = -2 * T[:j, :j] @ (V[:, :j]^T v)
+        for i in range(j):
+            T[i, j] = _dot(V[j:, i], v)
+        for r in range(j): # in-place triangular product
+            s = 0.0
+            for i in range(r, j):
+                s += T[r, i] * T[i, j]
+            T[r, j] = -2.0 * s
+        T[j, j] = 2.0
 
 
-def householder_qr(A: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+# A column stride that is a multiple of 4096 bytes causes cache-set conflicts.
+def _padded_zeros(m: int, n: int, dtype: np.dtype) -> np.ndarray:
+    """F-ordered (m, n) zeros with a padded leading dimension."""
+    ld = m + 8
+    if (ld * np.dtype(dtype).itemsize) % 512 == 0:
+        ld += 8
+    return np.zeros((ld, n), dtype=dtype, order="F")[:m]
+
+
+def householder_qr(A: np.ndarray, nb: int = 64) -> tuple[np.ndarray, np.ndarray]:
     """
-    Compute the reduced QR decomposition using Householder reflections.
+    Reduced QR decomposition using blocked Householder reflections.
     Args:
         A: Input matrix with shape of (m, n).
+        nb: panel width.
     Returns:
         Q: Orthogonal matrix of shape (m, k) with orthonormal columns.
         R: Upper trapezoidal matrix of shape (k, n), where k = min(m, n).
@@ -103,12 +111,43 @@ def householder_qr(A: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     A = np.asarray(A)
     if A.ndim != 2:
         raise ValueError(f"A must be 2-D, got {A.ndim}-D.")
+    if np.iscomplexobj(A):
+        raise TypeError("complex input is not supported.")
+    if nb < 1:
+        raise ValueError("nb must be >= 1.")
 
-    W = np.array(A, dtype=np.float64, order="F", copy=True)
-    m, n = W.shape
-
+    dtype = np.float32 if A.dtype == np.float32 else np.float64
+    m, n = A.shape
+    W = _padded_zeros(m, n, dtype)
+    W[:] = A
     k = min(m, n)
-    Q = np.zeros((m, k), order="F")
+    blocks = []
+
+    ### factorize ###
+    for j in range(0, k, nb):
+        b = min(nb, k - j)
+        P = W[j:, j:j + b].copy(order="F")
+        V = np.zeros((m - j, b), dtype=dtype, order="F")
+        T = np.zeros((b, b), dtype=dtype, order="F")
+        _panel_kernel(P, V, T)
+        W[j:, j:j + b] = P
+        
+        # contiguous V for Numba, padded for BLAS
+        Vp = _padded_zeros(m - j, b, dtype)
+        Vp[:] = V
+        V = Vp
+
+        # trailing update: (I - V T^T V^T) C
+        if j + b < n:
+            C = W[j:, j + b:]
+            C -= V @ (T.T @ (V.T @ C))
+        blocks.append((j, V, T))
+
+    ### build Q ###
+    Q = _padded_zeros(m, k, dtype)
+    np.fill_diagonal(Q, 1)
+    for j, V, T in reversed(blocks): # (I - V T V^T) C
+        C = Q[j:, j:]
+        C -= V @ (T @ (V.T @ C))
     
-    _householder_qr_kernel(W, Q)
-    return Q, W[:k, :].copy()
+    return Q.copy(order="F"), W[:k, :].copy()
