@@ -160,3 +160,28 @@ def test_deterministic_output():
 def test_non_2d_input_raises(bad_shape):
     with pytest.raises(ValueError):
         householder_qr(np.ones(bad_shape))
+
+
+# blocked algorithm
+
+@pytest.mark.parametrize("nb", [1, 7, 32, 64])
+@pytest.mark.parametrize("shape", [(150, 130), (90, 200), (4096, 74)])
+@pytest.mark.parametrize("dtype, atol", [(np.float32, 1e-4), (np.float64, 1e-12)])
+def test_blocked_qr(shape, nb, dtype, atol):
+    A = _rand(*shape, seed=13).astype(dtype)
+    Q, R = householder_qr(A, nb=nb)
+    assert Q.dtype == dtype and R.dtype == dtype
+    assert Q.flags.f_contiguous
+    assert_orthonormal_columns(Q, atol=atol)
+    np.testing.assert_allclose(Q @ R, A, atol=10 * atol)
+    np.testing.assert_array_equal(R, np.triu(R))
+
+
+def test_invalid_block_size_raises():
+    with pytest.raises(ValueError):
+        householder_qr(np.ones((4, 3)), nb=0)
+
+
+def test_complex_input_raises():
+    with pytest.raises(TypeError):
+        householder_qr(np.ones((4, 3), dtype=complex))
