@@ -1,39 +1,4 @@
-**1. DECISION**
-
-Benchmarked with `scripts/benchmark_c_vs_f.py` (float64, 4 threads, best of 15; X shapes 4096x4096 and 1024x4096, l = 26 / 74 / 266, q = 2).
-
-- **Matmuls (`X @ Omega`, `X.T @ Q`, `Q.T @ X`): NumPy `@` on `X` as loaded (C-order). No layout conversion.**
-  `numpy, all C` had the lowest estimated matmul time per `fit` in all 6 configurations:
-
-  | X | l | numpy, all C | best alternative |
-  |---|---|---|---|
-  | 4096x4096 | 26 | 95.9 ms | 324.4 ms |
-  | 4096x4096 | 74 | 132.1 ms | 372.6 ms |
-  | 4096x4096 | 266 | 416.6 ms | 641.6 ms |
-  | 1024x4096 | 26 | 27.4 ms | 65.8 ms |
-  | 1024x4096 | 74 | 39.8 ms | 81.8 ms |
-  | 1024x4096 | 266 | 93.4 ms | 133.7 ms |
-
-  Converting `X` to F-order costs a full copy and buys nothing: NumPy's speed is insensitive to layout.
-
-- **`scipy.linalg.blas.gemm` is not used.** It needs all operands in F-order; any C-order operand triggers a hidden copy
-  (4-15x slower). Even with all-F inputs it was not consistently faster than NumPy.
-
-- **QR: `scipy.linalg.qr(mode="economic")` (LAPACK) is the default `qr_solver`.** C- vs F-order input makes no
-  measurable difference for it.
-
-- **Custom Householder QR (Numba) is kept as a comparison implementation, not the default.**
-  It must run on an F-ordered buffer (about 2x faster than C-order, e.g. 3800 ms -> 1895 ms at 4096x4096, l = 266),
-  which the wrapper guarantees. It is still 3.6x-33x slower than LAPACK (the gap grows with l, since the kernel is
-  unblocked). Blocked or parallel variants are out of scope.
-
-**2. BENCHMARKING OUTPUT**
-
-```bash
-(rsvd) PS D:\university\IPT-university\deep-learning\randomized-svd> $env:OMP_NUM_THREADS = "4"
-(rsvd) PS D:\university\IPT-university\deep-learning\randomized-svd> $env:OPENBLAS_NUM_THREADS="4"
-(rsvd) PS D:\university\IPT-university\deep-learning\randomized-svd> python -m scripts.benchmark_c_vs_f --repeats 15           
-                              
+                          
 === X 4096x4096 | l=26 | float64 ===
                                         CC        CF        FC        FF
   X @ Omega [numpy]                 16.33     14.89*    16.38     21.19 
@@ -154,5 +119,4 @@ Benchmarked with `scripts/benchmark_c_vs_f.py` (float64, 4 threads, best of 15; 
   householder_qr                   120.12    117.68*
   _householder_qr_kernel           171.31    119.02*
 
-saved 180 rows -> D:\university\IPT-university\deep-learning\randomized-svd\results\c_vs_f.csv
-```
+saved 180 rows -> results\c_vs_f\baseline.csv
