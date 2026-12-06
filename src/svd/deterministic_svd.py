@@ -1,3 +1,4 @@
+from typing import Literal
 from scipy.linalg import svd
 import numpy as np
 from src.svd.base_svd import BaseSVD
@@ -6,8 +7,21 @@ from src.utils.blas import Matmul
 
 class DeterministicSVD(BaseSVD):
     """Deterministic SVD implementation (scipy.linalg.svd)."""
-    def __init__(self, rank: int, matmul: Matmul | None = None):
+    def __init__(
+        self, 
+        rank: int, 
+        matmul: Matmul | None = None,
+        lapack_driver: Literal["gesdd", "gesvd"] = "gesdd",
+    ):
+        """
+        Compute a truncated deterministic SVD using SciPy's LAPACK-based solver.
+        Args:
+            rank: Target approximation rank.
+            matmul: callable matrix multiplication protocol.
+            lapack_driver: LAPACK SVD driver ('gesdd' or 'gesvd').
+        """
         super().__init__(rank, matmul)
+        self.lapack_driver = lapack_driver
 
     def fit(self, X: np.ndarray) -> 'DeterministicSVD':
         X = np.asarray(X)
@@ -17,7 +31,7 @@ class DeterministicSVD(BaseSVD):
         if k > min(X.shape):
             raise ValueError(f"rank={k} exceeds min(X.shape)={min(X.shape)}.")
 
-        U, S, Vh = svd(X, full_matrices=False, lapack_driver="gesdd")
+        U, S, Vh = svd(X, full_matrices=False, lapack_driver=self.lapack_driver)
 
         self._X=X
         self.U=U[:, :k].copy()

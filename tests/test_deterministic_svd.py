@@ -91,3 +91,9 @@ def test_invalid_rank_raises(bad_rank):
 def test_non_2d_input_raises(bad_shape):
     with pytest.raises(ValueError):
         DeterministicSVD(rank=2).fit(np.ones(bad_shape))
+
+
+@pytest.mark.parametrize("lapack_driver", ["gesdd", "gesvd"])
+def test_lapack_drivers(lapack_driver):
+    X = np.random.default_rng(3).standard_normal((60, 40))
+    DeterministicSVD(rank=2, lapack_driver=lapack_driver).fit(X)
