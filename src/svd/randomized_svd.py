@@ -66,7 +66,7 @@ class RandomizedSVD(BaseSVD):
 
         n = X.shape[1]
         l = min(k + self.oversampling, min(X.shape))
-        Omega = rng.normal(loc=0, scale=1, size=(n, l))
+        Omega = rng.standard_normal(size=(n, l), dtype=X.dtype)
 
         Y = self.matmul(X, Omega)
         Q, _ = self.qr(Y)

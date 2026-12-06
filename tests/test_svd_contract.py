@@ -89,3 +89,15 @@ def test_composed_gemm(make_model):
     model = make_model(4, matmul=gemm)
     model.fit(make_low_rank(30, 20, 4, seed=1))
     assert model.reconstruction_error() < 1e-10
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_fit_preserves_dtype(make_model, dtype):
+    X = make_low_rank(40, 30, 5).astype(dtype)
+    model = make_model(5).fit(X)
+    assert model._X.dtype == dtype
+    assert model.U.dtype == dtype
+    assert model.S.dtype == dtype
+    assert model.V_T.dtype == dtype
+    reconstructed = model.reconstruct()
+    assert reconstructed.dtype == dtype
