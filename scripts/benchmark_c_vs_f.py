@@ -8,15 +8,9 @@ Example:
 from __future__ import annotations
 
 import argparse
-import csv
-import sys
 from dataclasses import dataclass
 from pathlib import Path
-from timeit import repeat
 from typing import Any, Callable
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
 import numpy as np
 from scipy.linalg import qr
@@ -24,6 +18,7 @@ from scipy.linalg import qr
 from src.qr.householder_qr import householder_qr
 from src.utils.blas import gemm
 from src.utils.memory import ensure_contiguous
+from scripts.common import ROOT, measure_ms, parse_shapes, write_csv
 
 COMBOS = ["CC", "CF", "FC", "FF"]
 CALLS_PER_FIT = {
@@ -61,13 +56,6 @@ OPERATIONS: dict[str, MatmulSpec] = {
         gemm_fn=lambda a, b: gemm(a, b, trans_a=True),
     ),
 }
-
-
-def measure_ms(fn: Callable[[], Any], repeats: int) -> float:
-    """Warm up once, then return the fastest single-run time in milliseconds."""
-    fn()
-    best_sec = min(repeat(fn, number=1, repeat=repeats))
-    return best_sec * 1e3
 
 
 def print_row(label: str, times: dict[str, float]) -> None:
@@ -198,22 +186,6 @@ def bench_qr(
             label=label,
             times=times,
         )
-
-
-def parse_shapes(raw_shapes: list[str]) -> list[tuple[int, int]]:
-    shapes: list[tuple[int, int]] = []
-    for raw in raw_shapes:
-        m_str, n_str = raw.lower().split("x", maxsplit=1)
-        shapes.append((int(m_str), int(n_str)))
-    return shapes
-
-
-def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=rows[0].keys())
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 def parse_args() -> argparse.Namespace:
