@@ -2,7 +2,7 @@
 
 ## Setup
 
-`scripts/benchmark_rsvd.py` (RSVD). `W = U diag(s) V^T` with random orthonormal `U`, `V` (from the custom `householder_qr`), so the optimal rank-k relative error `sqrt(sum_{i>k} s_i^2) / ||s||` is known exactly. Matrices are generated in float64, cached, then cast to the target dtype.
+`scripts/benchmark_rsvd.py` (time and error) and `scripts/benchmark_rss.py` (peak memory, one configuration per process). `W = U diag(s) V^T` with random orthonormal `U`, `V` (from the custom `householder_qr`), so the optimal rank-k relative error `sqrt(sum_{i>k} s_i^2) / ||s||` is known exactly. Matrices are generated in float64, cached, then cast to the target dtype.
 
 Grid: shapes 4096x4096 and 1024x4096; spectra `exp` (`2^(-i/10)`), `power0.5`, `power1.0`, `power1.5`, `flat` (linear 1.0 -> 0.8); dtypes float64 and float32; k = 16 / 64 / 256; p = 5 / 10 / 20; q = 0 / 1 / 2; seed 0.
 RSVD: best of 5 `fit` calls, QR solver is the custom `householder_qr` (nb=64), matmuls are NumPy `@` on C-order `X`.
@@ -10,7 +10,9 @@ Baseline: `DeterministicSVD` with `gesdd`, one timed run after one warm-up. 600 
 
 `gesvd` was run separately (float64, exp, k=64 only, p=10, q=1 as the reference point), because it is much slower.
 
-Results: `results/rsvd/gesdd_benchmark.csv` (full grid), `results/rsvd/gesvd_benchmark.csv` (`gesvd`).
+Memory: peak RSS delta = peak RSS after `fit` minus RSS before `fit`, measured in a fresh process per configuration. The matrix is loaded already in the target dtype, a warm-up `fit` (same algorithm, parameters and dtype, 256x256 input) runs first, and the peak is read before `reconstruction_error()`. Only two configurations were measured so far (see "Peak memory").
+
+Results: `results/rsvd/gesdd_benchmark.csv` (full grid), `results/rsvd/gesvd_benchmark.csv` (`gesvd`). Memory results are console output only, not saved to a CSV yet.
 
 ## Decision
 
@@ -82,6 +84,25 @@ float64, exp, k = 64, one timed run after warm-up:
 Both drivers reach the optimal error (ratio 1.00). `gesvd` was not run in float32 or on other spectra and k:
 the full SVD does not depend on k, and `gesdd` was already the same for every spectrum.
 
+## Peak memory (two configurations only)
+
+float64, exp, 1024x4096, k = 64. `X` itself is 32 MiB (1024 * 4096 * 8 bytes). Values in MiB, one run each:
+
+| algorithm | RSS before `fit` | peak RSS | peak delta | delta / size of `X` |
+|---|---:|---:|---:|---:|
+| RSVD (p=10, q=2) | 141.1 | 166.4 | 25.2 | 0.79 |
+| `gesvd` | 107.5 | 235.4 | 127.9 | 4.0 |
+
+- RSVD needs about 5x less extra memory than `gesvd` (25 vs 128 MiB), and less than the size of `X` itself.
+  Its delta is about the size of the sketches and QR/SVD temporaries, which scale with `l = k + p`, while the `gesvd` delta scales
+  with the size of `X`.
+- `gesvd` adds about 4 times the size of `X`. This is consistent with a copy of the input (LAPACK overwrites its input, and SciPy copies it
+  unless told otherwise), the output factors `U` (1024x1024) and `Vh` (1024x4096) and the LAPACK workspace, but that split was not measured.
+- RSS before `fit` differs by 34 MiB (141 vs 107) because the RSVD process has already loaded Numba and its compiled kernels during the
+  warm-up. This is why the delta is reported, not the absolute peak. The absolute numbers include about 100 MiB of the Python, NumPy and SciPy baseline.
+- The numbers for the `n x l` arrays are small here: `Omega`, `X.T @ Q` and `B` are about 2.3 MiB each at `l = 74`.
+  Most of the 25 MiB would therefore be temporaries (QR work copies, the small SVD). Not verified.
+
 ## Per-stage time (exp, float64, 4096x4096, p = 10)
 
 Stage columns come from the first partial run (27 RSVD rows). The stages sum to 0.96 of `ms` on median (0.77-1.30);
@@ -108,4 +129,5 @@ the missing part is mainly the generation of `Omega`, which is not timed. `qr` i
 - One machine and one seed (0) per matrix. The BLAS thread count was not recorded for this run.
 - `gesdd` and `gesvd` are timed once after a warm-up, so their times are noisy: `gesdd` float64 4096x4096 varied between 28.1 s and 33.6 s over the matrices. Speedups are reliable to an order of magnitude, not to a few percent.
 - Per-stage times only for one spectrum, dtype and shape; they cover about 96% of the time.
+- Memory: two single runs (float64, 1024x4096, k = 64), so there is no dependence on k, shape, dtype, `p` or `q` yet. Peak RSS is a lifetime maximum, so the delta could in principle include a spike from the warm-up (Numba), not only from `fit`. It was not ruled out; logging the peak right after the warm-up would show it.
 - Q orthogonality in float32 was not measured directly; only the final reconstruction error was checked.
