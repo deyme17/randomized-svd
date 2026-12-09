@@ -88,10 +88,10 @@ the full SVD does not depend on k, and `gesdd` was already the same for every sp
 
 float64, exp, 1024x4096, k = 64. `X` itself is 32 MiB (1024 * 4096 * 8 bytes). Values in MiB, one run each:
 
-| algorithm | RSS before `fit` | peak RSS | peak delta | delta / size of `X` |
-|---|---:|---:|---:|---:|
-| RSVD (p=10, q=2) | 141.1 | 166.4 | 25.2 | 0.79 |
-| `gesvd` | 107.5 | 235.4 | 127.9 | 4.0 |
+| algorithm | peak RSS before `fit` | RSS before `fit` | peak RSS | peak delta | delta / size of `X` |
+|---|---:|---:|---:|---:|---:|
+| RSVD (p=10, q=2) | 140.4 | 141.1 | 166.4 | 25.2 | 0.79 |
+| `gesvd` | 111.3 | 107.5 | 235.4 | 127.9 | 4.0 |
 
 - RSVD needs about 5x less extra memory than `gesvd` (25 vs 128 MiB), and less than the size of `X` itself.
   Its delta is about the size of the sketches and QR/SVD temporaries, which scale with `l = k + p`, while the `gesvd` delta scales

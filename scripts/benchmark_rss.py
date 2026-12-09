@@ -13,7 +13,6 @@ import gc
 import json
 import time
 from pathlib import Path
-from pprint import pprint
 
 import numpy as np
 import psutil
@@ -58,6 +57,7 @@ def run(args: argparse.Namespace) -> dict[str, float | str]:
     warmup(args, X.dtype)
     gc.collect()
 
+    peak_before = peak_rss_bytes()
     rss_before = current_rss_bytes()
     model = build_model(args, rank=args.rank)
 
@@ -69,6 +69,7 @@ def run(args: argparse.Namespace) -> dict[str, float | str]:
     result = {
         "status": "ok",
         "fit_time_ms": fit_time,
+        "peak_before_mb": peak_before / MB,
         "rss_before_mb": rss_before / MB,
         "peak_rss_mb": peak_rss / MB,
         "peak_delta_mb": max(peak_rss - rss_before, 0) / MB,
