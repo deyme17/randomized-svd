@@ -38,8 +38,8 @@ BaseSVD (ABC)
 - [✓] Confirm `X @ Omega` and QR inputs use the contiguity that minimizes cache misses (benchmark C vs F before finalizing default).
 
 ### 2.6 Practical application
-- [ ] Load attention-layer weight matrices from Llama-3-8B or Mistral-7B (`safetensors` + `transformers`/`huggingface_hub`).
-- [ ] Apply `RandomizedSVD` and `DeterministicSVD` to at least one real weight matrix, not just synthetic data.
+- [✓] Load attention-layer weight matrices from Llama-3-8B or Mistral-7B (`safetensors` + `transformers`/`huggingface_hub`).
+- [✓] Apply `RandomizedSVD` and `DeterministicSVD` to at least one real weight matrix, not just synthetic data.
 
 ## 3. Testing
 

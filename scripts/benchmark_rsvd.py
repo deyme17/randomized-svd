@@ -2,8 +2,9 @@
 RandomizedSVD vs DeterministicSVD on synthetic matrices with a prescribed spectrum.
 W = U diag(s) V^T, so the optimal rank-k relative error sqrt(sum_{i>k} s_i^2) / ||s|| is known exactly.
 Times in ms, best of --repeats. Matrices are cached in weights/cache/*.npy (generated in float64).
-Example:
+Examples:
     python -m scripts.benchmark_rsvd --shapes 1024x4096 --ranks 16 64 --spectra exp --dtypes float64
+    python -m scripts.benchmark_rsvd --matrices mistral_L16_q_proj mistral_L16_k_proj --ranks 16 64 --dtypes float32
 """
 from __future__ import annotations
 
@@ -49,6 +50,7 @@ def make_matrix(m: int, n: int, s: np.ndarray, rng: np.random.Generator) -> np.n
 
 def optimal_error(s: np.ndarray, k: int) -> float:
     """Relative Frobenius error of the best rank-k approximation (Eckart-Young)."""
+    s = s.astype(np.float64, copy=False)
     return float(np.sqrt(np.sum(s[k:]**2) / np.sum(s**2)))
 
 
@@ -62,6 +64,19 @@ def load_matrix(shape: tuple[int, int], spectrum: str, seed: int, cache_dir: Pat
     cache_dir.mkdir(parents=True, exist_ok=True)
     W = make_matrix(m, n, s, np.random.default_rng(seed))
     np.save(path, W)
+    return W, s
+
+
+def load_real_matrix(name: str, weights_dir: Path) -> tuple[np.ndarray, np.ndarray]:
+    """Return (W, s float64) from <name>.npy and cached spectrum_<name>.npy."""
+    w_path = weights_dir / f"{name}.npy"
+    s_path = weights_dir / f"spectrum_{name}.npy"
+    if not w_path.exists():
+        raise FileNotFoundError(f"Weight file not found: {w_path}")
+    if not s_path.exists():
+        raise FileNotFoundError(f"Spectrum file not found: {s_path}")
+    W = np.ascontiguousarray(np.load(w_path))
+    s = np.load(s_path).astype(np.float64, copy=False)
     return W, s
 
 
@@ -134,11 +149,11 @@ def fmt_err(x: float) -> str:
 
 
 def run_matrix(
-    W: np.ndarray, s: np.ndarray, shape_label: str, spectrum: str, dtype: str, args: argparse.Namespace,
+    W: np.ndarray, s: np.ndarray, shape_label: str, matrix_name: str, dtype: str, args: argparse.Namespace,
     rows: list[dict[str, Any]],
 ) -> None:
     X = np.ascontiguousarray(W.astype(dtype))
-    print(f"\n=== W {shape_label} | {spectrum} | {dtype} ===")
+    print(f"\n=== W {shape_label} | {matrix_name} | {dtype} ===")
     print(f"  {'method':<28}{'k':>5}{'p':>5}{'q':>5}{'time ms':>11}{'error':>12}{'optimal':>12}{'ratio':>8}")
 
     def record(method: str, k: int, p: int|str, q: int|str, model: BaseSVD, repeats: int, fit: Callable[[], BaseSVD]) -> None:
@@ -148,7 +163,7 @@ def run_matrix(
         ratio = err / opt if opt > RATIO_MIN_OPTIMAL[dtype] else float("nan")
         print(f"  {method:<28}{k:>5}{p:>5}{q:>5}{ms:>11.1f}{fmt_err(err):>12}{fmt_err(opt):>12}{ratio:>8.2f}")
         row = {
-            "shape": shape_label, "spectrum": spectrum, "dtype": dtype, "method": method,
+            "shape": shape_label, "matrix": matrix_name, "dtype": dtype, "method": method,
             "k": k, "p": p, "q": q, "ms": ms, "error": err, "optimal": opt, "ratio": ratio,
         }
         if method == "rsvd":
@@ -173,6 +188,9 @@ def parse_args() -> argparse.Namespace:
         description="Benchmark RandomizedSVD vs DeterministicSVD on matrices with a known spectrum.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
+    parser.add_argument("--matrices", nargs="+", default=None,
+                        help="real matrix names in --weights-dir; uses cached spectrum_<name>.npy")
+    parser.add_argument("--weights-dir", type=Path, default=ROOT / "weights" / "mistral")
     parser.add_argument("--shapes", nargs="+", default=["4096x4096", "1024x4096"], metavar="MxN")
     parser.add_argument("--spectra", nargs="+", choices=list(SPECTRA), default=list(SPECTRA))
     parser.add_argument("--dtypes", nargs="+", choices=["float32", "float64"], default=["float64", "float32"])
@@ -193,12 +211,20 @@ def main() -> None:
     args = parse_args()
     rows: list[dict[str, Any]] = []
 
-    for shape in parse_shapes(args.shapes):
-        for spectrum in args.spectra:
-            W, s = load_matrix(shape, spectrum, args.seed, args.cache_dir)
+    if args.matrices:
+        for name in args.matrices:
+            W, s = load_real_matrix(name, args.weights_dir)
+            shape_label = f"{W.shape[0]}x{W.shape[1]}"
             for dtype in args.dtypes:
-                run_matrix(W, s, f"{shape[0]}x{shape[1]}", spectrum, dtype, args, rows)
+                run_matrix(W, s, shape_label, name, dtype, args, rows)
                 write_csv(args.out, rows)
+    else:
+        for shape in parse_shapes(args.shapes):
+            for spectrum in args.spectra:
+                W, s = load_matrix(shape, spectrum, args.seed, args.cache_dir)
+                for dtype in args.dtypes:
+                    run_matrix(W, s, f"{shape[0]}x{shape[1]}", spectrum, dtype, args, rows)
+                    write_csv(args.out, rows)
 
     print(f"\nsaved {len(rows)} rows -> {args.out}")
 

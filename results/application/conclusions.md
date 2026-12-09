@@ -1,0 +1,123 @@
+# RSVD vs deterministic SVD on real Mistral-7B attention weights
+
+## Setup
+
+Weights: `mistralai/Mistral-7B-Instruct-v0.2` (Instruct, not the base model), layers 0 / 16 / 31, projections `q`, `k`, `v`, `o`: 12 matrices.
+Extracted by `scripts/load_mistral_weights.py` (bf16 -> float32 is exact), stored as C-ordered float32 `.npy` in `weights/mistral/`.
+HF layout `(out, in)`: `q_proj`, `o_proj` are 4096x4096; `k_proj`, `v_proj` are 1024x4096 (GQA).
+
+Optimal error: one full `gesdd` per matrix (values only, `scripts/weight_spectrum.py`), then the Eckart-Young error from the tail energy
+(`sqrt(sum_{i>k} s_i^2 / sum s_i^2)`, computed in float64). Spectra are cached as `weights/mistral/spectrum_<name>.npy`.
+
+Benchmark: `benchmark_rsvd.py` extended with a loader for real matrices (`optimal` comes from the cached spectrum instead of a known `s`).
+float32, RSVD with `p = 10`, `q in {1, 2}`, `householder_qr` (nb=64), NumPy `@` on C-order `X`; baseline `DeterministicSVD` with `gesdd`.
+Ranks 16 / 64 / 256 / 512 on all 12 matrices; k = 1024 additionally on the six 4096x4096 matrices
+(on 1024x4096 matrices k = 1024 is full rank and `A @ B` is larger than `W`, so it was skipped).
+162 rows in total.
+
+Results: `results/application/mistral_L0.csv`, `mistral_L16.csv`, `mistral_L31.csv` (48 rows each, k <= 512),
+`mistral_k1024.csv` (18 rows, k = 1024).
+
+## Decision
+
+| Component | Choice |
+|---|---|
+| Defaults for real weights | `p = 10`, `q = 1` (same as on synthetic data) |
+| `q = 2` | when the last few percent matter: excess error over optimal is 2-3x smaller for about +30-50% time |
+| Matrices worth compressing by low-rank SVD | only layer-0 `q_proj` and `k_proj`; the other 10 of 12 are not compressible in the useful range |
+| dtype | float32: all optimal errors are >= 0.02, far above the float32 floor (~1e-5), so no `nan` ratios |
+
+## Compressibility: the spectra are much flatter than expected
+
+Prediction before measuring: `power1.0`-like spectrum, optimal error ~5e-2 at k = 256. Measured: that holds only for layer-0 `q`/`k`
+(0.089 / 0.074). For the other 10 matrices the optimal error at k = 256 is 0.54-0.81, i.e. closer to `flat` and `power0.5`
+than to `power1.0`. A rank-256 factorization of a 4096x4096 matrix discards a tail of 3840 singular values, and even if each
+is small, together they carry most of the energy.
+
+Optimal relative Frobenius error (`-` = not applicable, full rank at k = 1024 for 1024x4096; `s1/s256` = `s_1 / s_256`):
+
+| matrix | shape | k=64 | k=256 | k=512 | k=1024 | s1/s256 |
+|---|---|---:|---:|---:|---:|---:|
+| L0 q | 4096x4096 | 0.239 | 0.089 | 0.048 | 0.020 | 64.3 |
+| L0 k | 1024x4096 | 0.209 | 0.074 | 0.033 | - | 68.5 |
+| L0 v | 1024x4096 | 0.843 | 0.545 | 0.286 | - | 3.0 |
+| L0 o | 4096x4096 | 0.886 | 0.715 | 0.555 | 0.368 | 3.3 |
+| L16 q | 4096x4096 | 0.891 | 0.725 | 0.589 | 0.410 | 3.8 |
+| L16 k | 1024x4096 | 0.820 | 0.540 | 0.314 | - | 3.8 |
+| L16 v | 1024x4096 | 0.930 | 0.742 | 0.513 | - | 1.3 |
+| L16 o | 4096x4096 | 0.929 | 0.807 | 0.687 | 0.501 | 2.1 |
+| L31 q | 4096x4096 | 0.889 | 0.748 | 0.629 | 0.455 | 5.9 |
+| L31 k | 1024x4096 | 0.833 | 0.573 | 0.345 | - | 4.6 |
+| L31 v | 1024x4096 | 0.882 | 0.670 | 0.452 | - | 2.2 |
+| L31 o | 4096x4096 | 0.920 | 0.799 | 0.672 | 0.473 | 6.7 |
+
+Parameter saving `mn / (k(m+n))`; break-even is k = 2048 for 4096x4096 and k = 819 for 1024x4096:
+
+| k | 4096x4096 | 1024x4096 |
+|---:|---:|---:|
+| 16 | 128x | 51x |
+| 64 | 32x | 12.8x |
+| 256 | 8x | 3.2x |
+| 512 | 4x | 1.6x |
+| 1024 | 2x | 0.8x (larger than `W`) |
+
+- **Error <= 0.3 inside the useful range** is reached only by L0 `q` (k = 64: error 0.24, 32x fewer parameters), L0 `k`
+  (k = 64: 0.21, 12.8x) and, marginally, L0 `v` at k = 512 (0.286, only 1.6x). For the other 4096x4096 matrices the error is still
+  0.37-0.50 at k = 1024 (2x saving); k above 1024 was not measured, but any crossing there gives less than 2x saving.
+  The `k_proj`/`v_proj` matrices of L16/L31 are at 0.31-0.51 at k = 512 (1.6x).
+- **Why layer 0 `q`/`k` are special is not established.** Hypothesis (not tested): layer 0 works directly on token embeddings,
+  which may have low effective rank. Treat it as a guess in the report.
+- **`v_proj` is the flattest** (`s_1 / s_256` as low as 1.3 in L16): a nearly isotropic matrix, with almost nothing to compress.
+- **A near-optimal RSVD does not help here:** the optimal error itself is the limit. This confirms the synthetic finding
+  (`flat` / `power0.5`) on real weights.
+- The error is a weight-space (Frobenius) quantity. Its effect on model quality (perplexity) was not measured.
+
+## Accuracy of RSVD: error / optimal error
+
+`p = 10`, ratio over all 12 matrices (k = 1024 only on 4096x4096):
+
+| k | q=1 | q=2 |
+|---:|---:|---:|
+| 16 | 1.00-1.01 | 1.00-1.01 |
+| 64 | 1.01-1.03 | 1.00-1.01 |
+| 256 | 1.04-1.08 | 1.02-1.03 |
+| 512 | 1.06-1.10 | 1.02-1.05 |
+| 1024 | 1.08-1.09 | 1.03 |
+
+- The ratio grows with k, as on synthetic data: with a flat spectrum many singular values lie close to `sigma_k`, so the sketch separates them less well.
+- The maximum is 1.10 at `q = 1` and 1.05 at `q = 2`, slightly above the synthetic maxima (1.06 / 1.02), though the synthetic grid stopped at k = 256
+  and here k reaches 50% of the full rank on 1024x4096. At k = 256 the comparison is fair: 1.04-1.08 vs at most 1.06 (synthetic, 1024x4096), a small difference.
+- The 1024x4096 matrices have a higher ratio than the 4096x4096 ones at the same k (1.06-1.08 vs 1.04-1.05 at k = 256), consistent with a larger k / min(m, n).
+- `q = 2` cuts the excess error (ratio - 1) by about 2-3x, e.g. L16 `q`, k = 1024: 0.443 -> 0.422 against optimal 0.410.
+- The absolute gap is small: at most about 0.04 above optimal at `q = 1` (L16 `v`, k = 512: 0.566 vs 0.513).
+
+## Speed
+
+4096x4096 float32. `gesdd` takes 16.2-19.0 s (independent of k). RSVD time in ms (`p = 10`, typical value over the six matrices):
+
+| k | q=1 | q=2 | speedup vs `gesdd` at q=1 |
+|---:|---:|---:|---:|
+| 16 | ~40 | ~60 | ~410x |
+| 64 | ~85 | ~120 | ~200x |
+| 256 | ~318 | ~450 | ~53x |
+| 512 | ~780-870 | ~1100-1500 | ~21x |
+| 1024 | ~2500-2600 | ~3700-4000 | ~6.5x |
+
+1024x4096 float32. `gesdd` takes 1.3-3.4 s; RSVD at `q = 1` takes ~15 / ~44 / ~185 / ~470-620 ms for k = 16 / 64 / 256 / 512,
+giving speedups of about 90-120x / 30-40x / 7-11x / 3-4x.
+
+- These speedups agree with the synthetic float32 results (~410x / ~180x / ~47x on 4096x4096; ~110x / ~35x / ~8x on 1024x4096).
+- RSVD time does not depend on the matrix content (all 4096x4096 matrices give the same times within a few percent).
+- `q = 2` costs about +30-50% over `q = 1` (noisier at k = 512).
+- **The fast regime and the useful regime barely overlap.** RSVD is 200-400x faster at k <= 64, but at k = 64 the error is 0.82-0.93 on ten of the
+  twelve matrices. Where compression is accurate (L0 `q`/`k`, k = 64), RSVD takes about 85 ms (4096x4096) or 44 ms (1024x4096) vs 17 s / 1.5 s for `gesdd`.
+
+## Limitations
+
+- One machine, one seed. The BLAS thread count was not recorded.
+- `gesdd` is timed with very few repeats (`gesdd` is k-independent, yet its time on one 1024x4096 matrix varies between 1.3 and 3.4 s), so
+  speedups on 1024x4096 are reliable to a factor of about 2 only. The 4096x4096 baseline is stable within ~15%.
+- `q = 0`, other `p` values and float64 were not run on real weights (see the synthetic study for those).
+- Only layers 0, 16 and 31 of one model (Instruct v0.2); the spectrum of other layers is unknown. k above 1024 is not measured.
+- Peak memory, inference speedup of the compressed layer (`(x @ A) @ B` vs `x @ W.T`) and perplexity were not measured in this step.
+- Per-stage times are in the CSV files (`ms_*` columns) but were not analysed here.
