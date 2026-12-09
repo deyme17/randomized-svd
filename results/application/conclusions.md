@@ -26,6 +26,7 @@ Results: `results/application/mistral_L0.csv`, `mistral_L16.csv`, `mistral_L31.c
 | `q = 2` | when the last few percent matter: excess error over optimal is 2-3x smaller for about +30-50% time |
 | Matrices worth compressing by low-rank SVD | only layer-0 `q_proj` and `k_proj`; the other 10 of 12 are not compressible in the useful range |
 | dtype | float32: all optimal errors are >= 0.02, far above the float32 floor (~1e-5), so no `nan` ratios |
+| Peak memory | RSVD adds less than the size of `X` up to k = 256 (4096x4096) and 5-46x less than `gesdd` there; at k = 512 on 1024x4096 it matches `gesdd` (see "Peak memory") |
 | Inference of the low-rank layer (CPU) | `(x @ B_t) @ A_t` with contiguous factors; speedup follows `mn / (k(m+n))` for k >= 512 and departs from it for small k (see "Inference speedup") |
 
 ## Compressibility: the spectra are much flatter than expected
@@ -110,8 +111,43 @@ giving speedups of about 90-120x / 30-40x / 7-11x / 3-4x.
 - These speedups agree with the synthetic float32 results (~410x / ~180x / ~47x on 4096x4096; ~110x / ~35x / ~8x on 1024x4096).
 - RSVD time does not depend on the matrix content (all 4096x4096 matrices give the same times within a few percent).
 - `q = 2` costs about +30-50% over `q = 1` (noisier at k = 512).
+- `gesvd` (closer to classical Golub-Kahan), measured once in the memory runs on L16 `q_proj` float32: 697 s vs 16.6 s for `gesdd` (42x slower), and 5.9 s vs 1.9 s on
+  L16 `k_proj` (3.1x). Against RSVD (k = 64, `q = 1`, ~85 ms) that is about 8000x on 4096x4096.
 - **The fast regime and the useful regime barely overlap.** RSVD is 200-400x faster at k <= 64, but at k = 64 the error is 0.82-0.93 on ten of the
   twelve matrices. Where compression is accurate (L0 `q`/`k`, k = 64), RSVD takes about 85 ms (4096x4096) or 44 ms (1024x4096) vs 17 s / 1.5 s for `gesdd`.
+
+## Peak memory
+
+`scripts/benchmark_memory.py` runs `scripts/benchmark_rss.py` in a fresh process per configuration (peak RSS cannot be reset inside a process).
+float32, L16 `q_proj` (4096x4096, `X` = 64 MiB) and L16 `k_proj` (1024x4096, `X` = 16 MiB). RSVD with `p = 10`, `q = 1`, k = 16 / 64 / 256 / 512;
+`gesdd` and `gesvd` once per matrix (k = 64; the full SVD does not depend on k). Metric: peak working set after `fit` minus RSS before `fit`
+(after a warm-up `fit` on a 256x256 matrix), read before `reconstruction_error()`. 12 rows, all `ok`: `results/application/memory.csv`.
+
+Peak delta in MiB (in brackets: multiple of the size of `X`):
+
+| method | 4096x4096 | 1024x4096 |
+|---|---:|---:|
+| RSVD k = 16 | 10.6 (0.17) | 10.2 (0.64) |
+| RSVD k = 64 | 18.8 (0.29) | 16.5 (1.03) |
+| RSVD k = 256 | 51.7 (0.81) | 44.2 (2.76) |
+| RSVD k = 512 | 89.2 (1.39) | 74.1 (4.63) |
+| `gesdd` | 487.5 (7.6) | 78.2 (4.9) |
+| `gesvd` | 324.6 (5.1) | 68.3 (4.3) |
+
+- **RSVD memory grows about linearly with the sketch size `l = k + 10`:** roughly 0.16 MiB per sketch column on 4096x4096 and 0.13 MiB on 1024x4096.
+  One `n x l` float32 array costs 0.0156 MiB per column, so about 8-10 such arrays are alive at the peak. Hypothesis, not verified: the sketches (`Omega`, `Y`,
+  `X.T @ Q`, `B`) plus the work copies of `householder_qr` (padded buffers, panels, `V`, `T`) and the small SVD.
+- **RSVD vs `gesdd`:** `gesdd` needs 46x / 26x / 9.4x / 5.5x more memory than RSVD at k = 16 / 64 / 256 / 512 on 4096x4096, and 7.7x / 4.7x / 1.8x / 1.06x on 1024x4096.
+  On the smaller matrix at k = 512 (half of the full rank) RSVD needs as much as `gesdd`: the saving vanishes when `l` approaches `min(m, n)`.
+- **`gesvd` uses less memory than `gesdd`** (325 vs 488 MiB on 4096x4096) but is 42x slower. Both need at least about 3x the size of `X`
+  (copy of the input, `U`, `Vh`); the rest is LAPACK workspace, larger for `gesdd` (hypothesis, split not measured).
+- **At the useful rank** (L0 `q`, k = 64 on 4096x4096) RSVD adds about 19 MiB, against 325-488 MiB for the full SVD. Allocations depend only on shape, dtype and `l`,
+  not on the values, so the L16 figures apply to the other matrices of the same shape.
+- **Warm-up spike ruled out** (open point of the synthetic study): the peak right after the warm-up exceeds RSS before `fit` by 0 MiB for RSVD
+  and by at most 1.5 MiB for `gesdd`/`gesvd`, negligible against deltas of 10-490 MiB.
+- Sanity checks: RSS before `fit` differs between the two matrix shapes by 48 MiB = 64 - 16 MiB (the loaded `X` is in the baseline, not in the delta);
+  `gesvd` is 4.3x the size of `X` here vs 4.0x in the earlier float64 run.
+- `fit_time_ms` in this table is one cold run (RSVD k = 16 on 4096x4096: 254 ms vs about 40 ms best-of-5 in the speed benchmark), so it must not be used for speed.
 
 ## Inference speedup of the compressed layer
 
@@ -153,7 +189,9 @@ The error in brackets is the weight error `||W - AB||_F / ||W||_F` of the RSVD f
   speedups on 1024x4096 are reliable to a factor of about 2 only. The 4096x4096 baseline is stable within ~15%.
 - `q = 0`, other `p` values and float64 were not run on real weights (see the synthetic study for those).
 - Only layers 0, 16 and 31 of one model (Instruct v0.2); the spectrum of other layers is unknown. k above 1024 is not measured.
-- Peak memory and perplexity were not measured in this step.
+- Perplexity was not measured in this step.
+- Memory: one run per configuration, float32 only, `q = 1` only (the earlier synthetic float64 run used `q = 2`), no VRAM (CPU only).
+  The metric is the peak working set from `psutil` (Windows), which includes memory freed and reused inside `fit`; it is not the sum of the live arrays.
 - Inference: CPU only (no GPU, so no VRAM figures), one isolated layer, only `q_proj` of two layers (the 1024x4096 `k`/`v` were not timed).
   The layer is repeated 50 times in a row and the best run is kept, so the factors stay in cache; in a full model, 32 layers evict each other
   and the gain for small k and batch 1 is probably lower than measured here (closer to the operation-count gain).
