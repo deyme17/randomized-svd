@@ -26,6 +26,7 @@ Results: `results/application/mistral_L0.csv`, `mistral_L16.csv`, `mistral_L31.c
 | `q = 2` | when the last few percent matter: excess error over optimal is 2-3x smaller for about +30-50% time |
 | Matrices worth compressing by low-rank SVD | only layer-0 `q_proj` and `k_proj`; the other 10 of 12 are not compressible in the useful range |
 | dtype | float32: all optimal errors are >= 0.02, far above the float32 floor (~1e-5), so no `nan` ratios |
+| Inference of the low-rank layer (CPU) | `(x @ B_t) @ A_t` with contiguous factors; speedup follows `mn / (k(m+n))` for k >= 512 and departs from it for small k (see "Inference speedup") |
 
 ## Compressibility: the spectra are much flatter than expected
 
@@ -112,6 +113,39 @@ giving speedups of about 90-120x / 30-40x / 7-11x / 3-4x.
 - **The fast regime and the useful regime barely overlap.** RSVD is 200-400x faster at k <= 64, but at k = 64 the error is 0.82-0.93 on ten of the
   twelve matrices. Where compression is accurate (L0 `q`/`k`, k = 64), RSVD takes about 85 ms (4096x4096) or 44 ms (1024x4096) vs 17 s / 1.5 s for `gesdd`.
 
+## Inference speedup of the compressed layer
+
+`scripts/benchmark_inference.py`: `y = x @ W.T` vs `y = (x @ B_t) @ A_t`, with `B_t = V_T.T` (in x k) and `A_t = (U * S).T` (k x out),
+both stored C-contiguous. CPU, float32, NumPy `@`, OpenBLAS with 8 threads, best of 50 runs, random Gaussian `x`.
+Matrices: L0 `q_proj` ("easy") and L16 `q_proj` ("hard"), both 4096x4096, RSVD with `p = 10`, `q = 1`; batch sizes 1 / 8 / 64.
+Results: `results/application/inference.csv` (30 rows). `out err` (relative error of `y` on random `x`) matches the weight error within about 0.03.
+
+The original layer takes about 2.0 / 4.3 / 10 ms for batch 1 / 8 / 64 (the 64 MiB `W` is read from RAM on every call).
+Speedup (original time / low-rank time), `L0 q` and `L16 q` at batch 1 / 8 / 64, next to the operation-count gain `mn / (k(m+n))`:
+
+| k | ops gain | L0 q (error) | L16 q (error) |
+|---:|---:|---|---|
+| 16 | 128x | 153 / 53 / 19x (0.47) | 128 / 45 / 22x (0.97) |
+| 64 | 32x | 50 / 20 / 16x (0.25) | 51 / 19 / 16x (0.91) |
+| 256 | 8x | 9.3 / 6.3 / 6.3x (0.09) | 7.2 / 7.4 / 6.8x (0.76) |
+| 512 | 4x | 4.2 / 4.2 / 4.0x (0.05) | 4.0 / 4.2 / 4.0x (0.62) |
+| 1024 | 2x | 1.6 / 2.2 / 2.1x (0.02) | 1.8 / 2.1 / 2.1x (0.44) |
+
+The error in brackets is the weight error `||W - AB||_F / ||W||_F` of the RSVD factorization.
+
+- **For k >= 512 the speedup equals the operation-count gain** (about 4x at k = 512, about 2x at k = 1024) at every batch size. The gain is real but modest.
+- **For small k the operation count is a poor predictor.** At batch 1 the speedup can exceed it (k = 64: 50x vs 32x; k = 16: 153x vs 128x).
+  Hypothesis, not tested: the factors (0.5 MiB at k = 16, 2 MiB at k = 64) stay in cache between repeats, while the 64 MiB `W` is re-read from RAM.
+  At k = 256 the factors are 8 MiB and the advantage is gone (9.3x vs 8x).
+- **At batch 8 and 64 small k falls far below the operation-count gain** (k = 16: 19-22x vs 128x; k = 64: 16x vs 32x at batch 64). The original layer
+  becomes more efficient per FLOP with a larger batch (10 ms for 2.1 GFLOP, about 200 GFLOP/s), while the two skinny products do not (k = 16, batch 64: 0.5 ms, about 30 GFLOP/s).
+  Not investigated further.
+- **Speedup together with error (the useful result).** L0 `q`, k = 64: 16-50x faster for 0.25 error, the only configuration on the grid that
+  meets "error <= 0.3 with a large speedup". k = 256 gives 6-9x at 0.09 error. On L16 `q` there is no useful point: k = 1024 gives about 2x at 0.44 error,
+  and the fast settings (k <= 256) have errors of 0.76-0.97.
+- The measured gains confirm the planning estimate: for 4096x4096, k must be well below 2048 to win, and on real weights the weight error is
+  the limiting factor, not the speed.
+
 ## Limitations
 
 - One machine, one seed. The BLAS thread count was not recorded.
@@ -119,5 +153,11 @@ giving speedups of about 90-120x / 30-40x / 7-11x / 3-4x.
   speedups on 1024x4096 are reliable to a factor of about 2 only. The 4096x4096 baseline is stable within ~15%.
 - `q = 0`, other `p` values and float64 were not run on real weights (see the synthetic study for those).
 - Only layers 0, 16 and 31 of one model (Instruct v0.2); the spectrum of other layers is unknown. k above 1024 is not measured.
-- Peak memory, inference speedup of the compressed layer (`(x @ A) @ B` vs `x @ W.T`) and perplexity were not measured in this step.
+- Peak memory and perplexity were not measured in this step.
+- Inference: CPU only (no GPU, so no VRAM figures), one isolated layer, only `q_proj` of two layers (the 1024x4096 `k`/`v` were not timed).
+  The layer is repeated 50 times in a row and the best run is kept, so the factors stay in cache; in a full model, 32 layers evict each other
+  and the gain for small k and batch 1 is probably lower than measured here (closer to the operation-count gain).
+- Inference error is measured on random Gaussian inputs. Real activations are not isotropic and may align differently with the top singular
+  directions, so the output error on real data can differ from the weight error.
+- The cache explanation for speedups above the operation-count gain is a hypothesis; no cache counters were measured.
 - Per-stage times are in the CSV files (`ms_*` columns) but were not analysed here.
